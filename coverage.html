@@ -1,0 +1,1473 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>covering: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/kpfaulkner/quadmap/covering/cover.go (74.6%)</option>
+				
+				<option value="file1">github.com/kpfaulkner/quadmap/quadmap/quadkey.go (96.0%)</option>
+				
+				<option value="file2">github.com/kpfaulkner/quadmap/quadmap/quadmap.go (89.4%)</option>
+				
+				<option value="file3">github.com/kpfaulkner/quadmap/quadmap/range.go (85.7%)</option>
+				
+				<option value="file4">github.com/kpfaulkner/quadmap/quadmap/tile.go (92.9%)</option>
+				
+				<option value="file5">github.com/kpfaulkner/quadmap/storage/storage.go (88.4%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">no coverage</span>
+				<span class="cov1">low coverage</span>
+				<span class="cov2">*</span>
+				<span class="cov3">*</span>
+				<span class="cov4">*</span>
+				<span class="cov5">*</span>
+				<span class="cov6">*</span>
+				<span class="cov7">*</span>
+				<span class="cov8">*</span>
+				<span class="cov9">*</span>
+				<span class="cov10">high coverage</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package covering
+
+import (
+        "container/heap"
+        "encoding/json"
+        "fmt"
+        "math"
+        "sort"
+
+        "github.com/kpfaulkner/quadmap/quadmap"
+        "github.com/peterstace/simplefeatures/geom"
+)
+
+type coveringTile struct {
+        qk quadmap.QuadKey
+        // area of the tile that lies outside the geometry
+        outsideArea float64
+}
+
+type priorityQueue []coveringTile
+
+func (pq priorityQueue) Len() int <span class="cov9" title="387">{ return len(pq) }</span>
+func (pq priorityQueue) Less(i, j int) bool <span class="cov9" title="616">{
+        // Tiles with more outside area should be processed first,
+        // so reverse the order.
+        return pq[i].outsideArea &gt; pq[j].outsideArea
+}</span>
+func (pq priorityQueue) Swap(i, j int) <span class="cov9" title="401">{ pq[i], pq[j] = pq[j], pq[i] }</span>
+func (pq *priorityQueue) Push(x any)   <span class="cov8" title="231">{ *pq = append(*pq, x.(coveringTile)) }</span>
+func (pq *priorityQueue) Pop() any <span class="cov8" title="156">{
+        old := *pq
+        n := len(old)
+        x := old[n-1]
+        *pq = old[0 : n-1]
+        return x
+}</span>
+
+func intersection(qk quadmap.QuadKey, g geom.Geometry) (coveringTile, bool, error) <span class="cov10" title="625">{
+        tileEnv, err := qk.Envelope()
+        if err != nil </span><span class="cov0" title="0">{
+                return coveringTile{}, false, err
+        }</span>
+        <span class="cov10" title="625">tileGeom := tileEnv.AsGeometry()
+
+        // Fast path: if g fully covers the tile, outsideArea is exactly 0. This
+        // avoids both the cost of geom.Intersection and the float-precision drift
+        // in `tileEnv.Area() - inter.Area()` that would otherwise leave a
+        // fully-covered tile with a tiny non-zero outsideArea and cause the heap
+        // to subdivide it needlessly.
+        covers, err := geom.Covers(g, tileGeom)
+        if err != nil </span><span class="cov0" title="0">{
+                return coveringTile{}, false, err
+        }</span>
+        <span class="cov10" title="625">if covers </span><span class="cov1" title="2">{
+                return coveringTile{qk, 0}, true, nil
+        }</span>
+
+        <span class="cov9" title="623">inter, err := geom.Intersection(g, tileGeom)
+        if err != nil </span><span class="cov0" title="0">{
+                return coveringTile{}, false, err
+        }</span>
+        <span class="cov9" title="623">if inter.IsEmpty() </span><span class="cov9" title="384">{
+                return coveringTile{}, false, nil
+        }</span>
+        // TODO: correct area for web mercator distortion? Won't matter in most cases.
+        <span class="cov8" title="239">return coveringTile{qk, tileEnv.Area() - inter.Area()}, true, nil</span>
+}
+
+// ExteriorCovering returns a set of QuadKeys that approximates a Geometry
+// with no more than maxTiles keys. The covering fully covers the geometry,
+// but may also include some area outside it.
+func ExteriorCovering(g geom.Geometry, maxTiles int) ([]quadmap.QuadKey, error) <span class="cov3" title="5">{
+        return exteriorCovering(g, maxTiles, quadmap.MaxZoom)
+}</span>
+
+// ExteriorCoveringNoMax returns a covering with no cap on the number of tiles,
+// subdividing down to (but not past) maxZoom. The covering fully covers the
+// geometry, but may also include some area outside it.
+func ExteriorCoveringNoMax(g geom.Geometry, maxZoom byte) ([]quadmap.QuadKey, error) <span class="cov0" title="0">{
+        return exteriorCovering(g, math.MaxInt, maxZoom)
+}</span>
+
+// exteriorCovering is the shared engine. It repeatedly subdivides the cell
+// with the largest area outside g (priority-queue order) until one of:
+//   - the worst remaining cell has outsideArea == 0 (covering is fully inside g);
+//   - the worst remaining cell is at maxZoom (no further precision available);
+//   - subdividing would push the cell count past maxTiles.
+//
+// pq is ordered by outsideArea descending, so when the top cell can't be
+// improved no other cell can either — that's why pushing it back and breaking
+// is sufficient to terminate.
+func exteriorCovering(g geom.Geometry, maxTiles int, maxZoom byte) ([]quadmap.QuadKey, error) <span class="cov3" title="5">{
+        score, ok, err := intersection(0, g)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov3" title="5">if !ok </span><span class="cov0" title="0">{
+                return nil, nil
+        }</span>
+        <span class="cov3" title="5">pq := priorityQueue{score}
+        for len(pq) &gt; 0 </span><span class="cov8" title="156">{
+                cell := heap.Pop(&amp;pq).(coveringTile)
+                if cell.outsideArea == 0 </span><span class="cov0" title="0">{
+                        heap.Push(&amp;pq, cell)
+                        break</span>
+                }
+                <span class="cov8" title="156">if cell.qk.Zoom() &gt;= maxZoom </span><span class="cov1" title="1">{
+                        heap.Push(&amp;pq, cell)
+                        break</span>
+                }
+
+                <span class="cov8" title="155">var next []coveringTile
+                for _, ch := range cell.qk.Children() </span><span class="cov9" title="620">{
+                        score, overlap, err := intersection(ch, g)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return nil, err
+                        }</span>
+                        <span class="cov9" title="620">if overlap </span><span class="cov8" title="236">{
+                                next = append(next, score)
+                        }</span>
+                }
+                <span class="cov8" title="155">if len(pq)+len(next) &gt; maxTiles </span><span class="cov2" title="4">{
+                        heap.Push(&amp;pq, cell)
+                        break</span>
+                }
+                <span class="cov8" title="151">for _, c := range next </span><span class="cov8" title="226">{
+                        heap.Push(&amp;pq, c)
+                }</span>
+        }
+        <span class="cov3" title="5">cover := make([]quadmap.QuadKey, len(pq))
+        for i, c := range pq </span><span class="cov7" title="80">{
+                cover[i] = c.qk
+        }</span>
+        <span class="cov3" title="5">return cover, nil</span>
+}
+
+// AllAncestors returns the deduplicated set of QuadKeys reachable by walking
+// up from each key in quadKeys until reaching a key whose zoom is &lt;= minZoom
+// (which itself is excluded). The result is sorted ascending so callers get a
+// deterministic order independent of Go's map-iteration randomisation.
+func AllAncestors(quadKeys []quadmap.QuadKey, minZoom byte) ([]quadmap.QuadKey, error) <span class="cov3" title="5">{
+        seen := make(map[quadmap.QuadKey]bool)
+        for _, qk := range quadKeys </span><span class="cov4" title="15">{
+                for </span><span class="cov5" title="35">{
+                        if qk.Zoom() &lt;= minZoom </span><span class="cov4" title="9">{
+                                break</span>
+                        }
+                        <span class="cov5" title="26">var err error
+                        qk, err = qk.Parent()
+                        if err != nil </span><span class="cov0" title="0">{
+                                return nil, err
+                        }</span>
+                        <span class="cov5" title="26">if seen[qk] </span><span class="cov3" title="6">{
+                                break</span>
+                        }
+                        <span class="cov5" title="20">seen[qk] = true</span>
+                }
+        }
+        <span class="cov3" title="5">ancestors := make([]quadmap.QuadKey, 0, len(seen))
+        for c := range seen </span><span class="cov5" title="20">{
+                ancestors = append(ancestors, c)
+        }</span>
+        <span class="cov3" title="5">sort.Slice(ancestors, func(i, j int) bool </span><span class="cov6" title="51">{ return ancestors[i] &lt; ancestors[j] }</span>)
+        <span class="cov3" title="5">return ancestors, nil</span>
+}
+
+// SearchRanges takes a set of QuadKeys and returns a sorted list of ranges
+// that contain all of those tiles and any of their descendants.
+//
+// Note: these ranges also find a small number of keys outside those tiles (see
+// the note in QuadKey.Range()). Use QuadKey.IsAncestorOf() to filter those out
+// of the results.
+func SearchRanges(quadKeys []quadmap.QuadKey, minZoom byte) ([]quadmap.QuadKeyRange, error) <span class="cov3" title="5">{
+        ancestors, err := AllAncestors(quadKeys, minZoom)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov3" title="5">ranges := make([]quadmap.QuadKeyRange, 0, len(quadKeys)+len(ancestors))
+        for _, qk := range quadKeys </span><span class="cov4" title="15">{
+                ranges = append(ranges, qk.Range())
+        }</span>
+        <span class="cov3" title="5">for _, a := range ancestors </span><span class="cov5" title="20">{
+                ranges = append(ranges, a.SingleRange())
+        }</span>
+        <span class="cov3" title="5">if len(ranges) == 0 </span><span class="cov0" title="0">{
+                return nil, nil
+        }</span>
+        <span class="cov3" title="5">sort.Slice(ranges, func(i, j int) bool </span><span class="cov6" title="71">{ return ranges[i].Start &lt; ranges[j].Start }</span>)
+
+        // Two-pointer compaction: i is the write head into the merged prefix,
+        // j scans forward. ranges[i] absorbs ranges[j] when they overlap or are
+        // contiguous; otherwise ranges[j] is written to ranges[i+1].
+        <span class="cov3" title="5">i := 0
+        for j := 1; j &lt; len(ranges); j++ </span><span class="cov5" title="30">{
+                ri := &amp;ranges[i]
+                rj := &amp;ranges[j]
+                if ri.End &gt;= rj.Start || // ranges overlap
+                        ri.End == rj.Start-1 </span><span class="cov4" title="10">{ // ranges are contiguous (beware overflow)
+                        if ri.End &lt; rj.End </span><span class="cov3" title="6">{
+                                ri.End = rj.End
+                        }</span>
+                        <span class="cov4" title="10">continue</span>
+                }
+
+                <span class="cov5" title="20">i++
+                ranges[i] = ranges[j]</span>
+        }
+        <span class="cov3" title="5">return ranges[:i+1], nil</span>
+}
+
+// ToGeoJSON renders a coverage of QuadKeys as a GeoJSON
+// FeatureCollection — one Polygon feature per tile, with quadkey / slippy
+// coords attached as properties. Intended for piping into tools like
+// geojson.io to eyeball a covering visually.
+func ToGeoJSON(cover []quadmap.QuadKey) (string, error) <span class="cov0" title="0">{
+        type polygonGeom struct {
+                Type        string         `json:"type"`
+                Coordinates [][][2]float64 `json:"coordinates"`
+        }
+        type feature struct {
+                Type       string         `json:"type"`
+                Geometry   polygonGeom    `json:"geometry"`
+                Properties map[string]any `json:"properties"`
+        }
+        type featureCollection struct {
+                Type     string    `json:"type"`
+                Features []feature `json:"features"`
+        }
+
+        fc := featureCollection{
+                Type:     "FeatureCollection",
+                Features: make([]feature, 0, len(cover)),
+        }
+        for _, qk := range cover </span><span class="cov0" title="0">{
+                env, err := qk.Envelope()
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", err
+                }</span>
+                <span class="cov0" title="0">min, max, ok := env.MinMaxXYs()
+                if !ok </span><span class="cov0" title="0">{
+                        continue</span>
+                }
+                <span class="cov0" title="0">x, y, z := qk.SlippyCoords()
+                fc.Features = append(fc.Features, feature{
+                        Type: "Feature",
+                        Geometry: polygonGeom{
+                                Type: "Polygon",
+                                // GeoJSON exterior ring: CCW, closed (first == last).
+                                Coordinates: [][][2]float64{{
+                                        {min.X, min.Y},
+                                        {max.X, min.Y},
+                                        {max.X, max.Y},
+                                        {min.X, max.Y},
+                                        {min.X, min.Y},
+                                }},
+                        },
+                        Properties: map[string]any{
+                                "quadkey": fmt.Sprintf("0x%016x", uint64(qk)),
+                                "x":       x,
+                                "y":       y,
+                                "z":       z,
+                        },
+                })</span>
+        }
+
+        <span class="cov0" title="0">b, err := json.Marshal(fc)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", err
+        }</span>
+        <span class="cov0" title="0">return string(b), nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package quadmap
+
+import (
+        "errors"
+        "fmt"
+        "math"
+
+        "github.com/peterstace/simplefeatures/geom"
+)
+
+// QuadKey is a key representing a Slippy tile.
+//                |63-----------------16|15----------------------------5|4----------0|
+//                | Identify Tile       |         Unused                | Zoom level |
+//                |                     |                               |   00001    |
+//
+// Need to handle 24 levels of zoom... so 48 bits. Leaving 16 bits.
+// Need 5 bits for zoom level..
+
+type QuadKey uint64
+
+const (
+        MaxZoom = 24
+        MinZoom = 1
+
+        // Zoom level is the bottom 5 bits
+        zoomMask = 0b11111
+)
+
+// Parent get parents quadkey for passed quadkey
+func (q QuadKey) Parent() (QuadKey, error) <span class="cov6" title="59">{
+        zoomLevel := q.Zoom()
+        if zoomLevel &lt;= 0 </span><span class="cov1" title="1">{
+                return 0, errors.New("no parent")
+        }</span>
+        <span class="cov6" title="58">parentZoomLevel := zoomLevel - 1
+
+        shift := 64 - (parentZoomLevel * 2)
+        parent := q &gt;&gt; shift
+        parent = parent &lt;&lt; shift
+        parent |= QuadKey(parentZoomLevel)
+
+        return parent, nil</span>
+}
+
+// ParentUnchecked returns q's parent. Caller MUST ensure q.Zoom() &gt; 0; no
+// validation is performed. Provided as an inlinable alternative to Parent()
+// for hot loops where the error return blocks inlining and the caller already
+// knows the input is non-root.
+func (q QuadKey) ParentUnchecked() QuadKey <span class="cov5" title="20">{
+        parentZoomLevel := q.Zoom() - 1
+        shift := 64 - (parentZoomLevel * 2)
+        return ((q &gt;&gt; shift) &lt;&lt; shift) | QuadKey(parentZoomLevel)
+}</span>
+
+// ChildAtPos where pos is 0-3
+// based off https://learn.microsoft.com/en-us/bingmaps/articles/bing-maps-tile-system?redirectedfrom=MSDN
+func (q QuadKey) ChildAtPos(pos int) (QuadKey, error) <span class="cov6" title="48">{
+        zoomLevel := q.Zoom()
+        if zoomLevel &gt;= MaxZoom </span><span class="cov3" title="5">{
+                return 0, fmt.Errorf("maximum zoom is %d", MaxZoom)
+        }</span>
+
+        <span class="cov6" title="43">rightShift := 63 - (zoomLevel * 2) + 1
+        q = q &gt;&gt; rightShift
+
+        switch pos </span>{
+        case 0:<span class="cov4" title="10">
+                q = q &lt;&lt; 2</span>
+        case 1:<span class="cov3" title="9">
+                q = (q &lt;&lt; 2) | 0b01</span>
+        case 2:<span class="cov3" title="9">
+                q = (q &lt;&lt; 2) | 0b10</span>
+        case 3:<span class="cov3" title="9">
+                q = (q &lt;&lt; 2) | 0b11</span>
+        default:<span class="cov3" title="6">
+                return 0, fmt.Errorf("invalid pos %d", pos)</span>
+        }
+
+        <span class="cov5" title="37">q = q &lt;&lt; (64 - (zoomLevel * 2) - 2)
+
+        q |= QuadKey(zoomLevel) + 1
+        return q, nil</span>
+}
+
+// IsAncestorOf checks whether a QuadKey is an ancestor of (or equal to)
+// another QuadKey.
+func (q QuadKey) IsAncestorOf(desc QuadKey) bool <span class="cov7" title="140">{
+        // Direct prefix comparison instead of building a QuadKeyRange and calling
+        // Contains. q is an ancestor of desc iff q's zoom is no deeper than
+        // desc's AND the top 2*q.Zoom() bits match. The zoom-guard also rules
+        // out the false-positive case noted in QuadKey.Range().
+        qz := q.Zoom()
+        if qz &gt; desc.Zoom() </span><span class="cov0" title="0">{
+                return false
+        }</span>
+        <span class="cov7" title="140">shift := 64 - 2*qz
+        return uint64(q)&gt;&gt;shift == uint64(desc)&gt;&gt;shift</span>
+}
+
+// Children get all the quadkeys for the 4 children of the passed quadkey.
+// Callers must ensure q.Zoom() &lt; MaxZoom; no validation is performed.
+func (q QuadKey) Children() [4]QuadKey <span class="cov4" title="12">{
+        // The parent's next two bits (one level deeper) are guaranteed zero,
+        // and the low 5 bits hold zoom Z with no risk of carry for Z &lt; 31,
+        // so q+1 both sets the child's zoom bits and leaves the new position
+        // bits cleared, ready to be OR-ed in below.
+        shift := 62 - 2*(q&amp;zoomMask)
+        base := q + 1
+        return [4]QuadKey{
+                base,
+                base | (0b01 &lt;&lt; shift),
+                base | (0b10 &lt;&lt; shift),
+                base | (0b11 &lt;&lt; shift),
+        }
+}</span>
+
+// GenerateQuadKeyIndexFromSlippy generates the quadkey index from slippy coords.
+// Returns an error if zoomLevel is outside [MinZoom, MaxZoom].
+// The tile portion is a Morton (Z-order) interleave of y (odd bit positions)
+// and x (even bit positions), left-aligned into bits 63..(64-2z).
+func GenerateQuadKeyIndexFromSlippy(x uint32, y uint32, zoomLevel byte) (QuadKey, error) <span class="cov8" title="200">{
+        if zoomLevel &lt; MinZoom || zoomLevel &gt; MaxZoom </span><span class="cov2" title="4">{
+                return 0, errors.New("invalid zoom level")
+        }</span>
+        <span class="cov8" title="196">morton := spreadBits(x) | (spreadBits(y) &lt;&lt; 1)
+        return QuadKey(morton&lt;&lt;(64-2*zoomLevel)) | QuadKey(zoomLevel), nil</span>
+}
+
+// SlippyCoords returns the (x, y, z) slippy coords for the quadkey.
+func (q QuadKey) SlippyCoords() (uint32, uint32, byte) <span class="cov7" title="124">{
+        zoomLevel := q.Zoom()
+        morton := uint64(q) &gt;&gt; (64 - 2*zoomLevel)
+        return compactBits(morton), compactBits(morton &gt;&gt; 1), zoomLevel
+}</span>
+
+// spreadBits spreads the low 32 bits of v into the even bit positions
+// (0, 2, 4, ..., 62) of the result. Inverse of compactBits.
+func spreadBits(v uint32) uint64 <span class="cov8" title="392">{
+        x := uint64(v)
+        x = (x | (x &lt;&lt; 16)) &amp; 0x0000FFFF0000FFFF
+        x = (x | (x &lt;&lt; 8)) &amp; 0x00FF00FF00FF00FF
+        x = (x | (x &lt;&lt; 4)) &amp; 0x0F0F0F0F0F0F0F0F
+        x = (x | (x &lt;&lt; 2)) &amp; 0x3333333333333333
+        x = (x | (x &lt;&lt; 1)) &amp; 0x5555555555555555
+        return x
+}</span>
+
+// compactBits gathers bits at even positions (0, 2, 4, ..., 62) into the low
+// 32 bits of the result, discarding bits at odd positions.
+func compactBits(x uint64) uint32 <span class="cov8" title="248">{
+        x &amp;= 0x5555555555555555
+        x = (x | (x &gt;&gt; 1)) &amp; 0x3333333333333333
+        x = (x | (x &gt;&gt; 2)) &amp; 0x0F0F0F0F0F0F0F0F
+        x = (x | (x &gt;&gt; 4)) &amp; 0x00FF00FF00FF00FF
+        x = (x | (x &gt;&gt; 8)) &amp; 0x0000FFFF0000FFFF
+        x = (x | (x &gt;&gt; 16)) &amp; 0x00000000FFFFFFFF
+        return uint32(x)
+}</span>
+
+// Zoom get the zoom level of the quadkey
+// Zoom is stored in lower 5 bits of quadkey
+func (q QuadKey) Zoom() byte <span class="cov10" title="835">{
+        zoomLevel := byte(q &amp; zoomMask)
+        return zoomLevel
+}</span>
+
+// Envelope returns the lat/lon bounds of the slippy tile represented by a QuadKey.
+func (q QuadKey) Envelope() (geom.Envelope, error) <span class="cov3" title="5">{
+        x, y, z := q.SlippyCoords()
+        // Compute n once and call NewEnvelope with explicit args. The previous
+        // `[]geom.XY{...}...` form forced the literal slice to escape; passing
+        // two args lets the compiler stack-allocate the variadic slice.
+        n := float64(uint64(1) &lt;&lt; z)
+        tl := slippyToLonLatN(x, y, n)
+        br := slippyToLonLatN(x+1, y+1, n)
+        return geom.NewEnvelope(tl, br), nil
+}</span>
+
+// SlippyTopLeftToLonLat converts a slippy (x, y, z) tile coord to its top-left
+// lon/lat in degrees.
+// From https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames#Tile_numbers_to_lon./lat.
+func SlippyTopLeftToLonLat(x, y uint32, z byte) geom.XY <span class="cov0" title="0">{
+        return slippyToLonLatN(x, y, float64(uint64(1)&lt;&lt;z))
+}</span>
+
+func slippyToLonLatN(x, y uint32, n float64) geom.XY <span class="cov4" title="10">{
+        lonDeg := float64(x)/n*360 - 180
+        latRad := math.Atan(math.Sinh(math.Pi * (1 - 2*float64(y)/n)))
+        latDeg := latRad * 180 / math.Pi
+        return geom.XY{X: lonDeg, Y: latDeg}
+}</span>
+
+// GetMinMaxEquivForZoomLevel given a quadkey and a desired zoom level, keep converting
+// quadkey to desired zoom level and get min/max quadkeys (top left, bottom right)
+// Practically this will only be valid if the tile associated with the quadKey is "full", but
+// it's up the caller to check this.
+// This name utterly sucks, please suggest a better one.
+func (q QuadKey) GetMinMaxEquivForZoomLevel(zoom byte) (QuadKey, QuadKey, error) <span class="cov4" title="10">{
+        currentZoom := q.Zoom()
+        if currentZoom &gt; zoom </span><span class="cov0" title="0">{
+                return 0, 0, errors.New("unable to generate min/max zooms")
+        }</span>
+        <span class="cov4" title="10">if zoom &gt; MaxZoom </span><span class="cov0" title="0">{
+                return 0, 0, errors.New("invalid zoom level")
+        }</span>
+
+        // The tile bits of q occupy positions [64-2*currentZoom, 63]. Descendants
+        // add 2 position bits per level below currentZoom. ChildAtPos(0) appends
+        // 0b00 each level, so the min descendant keeps q's tile bits unchanged and
+        // only swaps in the new zoom. ChildAtPos(3) appends 0b11 each level, so
+        // the max descendant additionally sets all 2*delta position bits just
+        // below q's tile bits.
+        <span class="cov4" title="10">stripZoom := uint64(q) &amp;^ uint64(zoomMask)
+        delta := zoom - currentZoom
+        var addMask uint64
+        if delta &gt; 0 </span><span class="cov2" title="4">{
+                addMask = ((uint64(1) &lt;&lt; (2 * delta)) - 1) &lt;&lt; (64 - 2*zoom)
+        }</span>
+        <span class="cov4" title="10">minChild := QuadKey(stripZoom | uint64(zoom))
+        maxChild := QuadKey(stripZoom | addMask | uint64(zoom))
+        return minChild, maxChild, nil</span>
+}
+
+// GetAllAncestorsAndSelf returns all ancestors of given QuadKey
+// including the QuadKey itself, ordered by ascending zoom level
+// (root first, q last).
+func (q QuadKey) GetAllAncestorsAndSelf() []QuadKey <span class="cov3" title="5">{
+        zoom := q.Zoom()
+        ancestors := make([]QuadKey, zoom+1)
+        // Ancestor at zoom z keeps the top 2*z tile bits of q. Build directly
+        // from q's bits instead of stepping through Parent() — each Parent()
+        // call re-reads zoom and does its own shift pair, so the loop is O(z)
+        // avoidable work per level. ancestors[0] is the root (zoom 0, no tile
+        // bits), already zero-initialised.
+        tileBits := uint64(q) &amp;^ uint64(zoomMask)
+        for z := byte(1); z &lt;= zoom; z++ </span><span class="cov6" title="47">{
+                mask := (^uint64(0)) &lt;&lt; (64 - 2*z)
+                ancestors[z] = QuadKey(tileBits&amp;mask) | QuadKey(z)
+        }</span>
+        <span class="cov3" title="5">return ancestors</span>
+}
+
+// GetAllPossibleChildrenAtZoom returns all children QuadKeys of given QuadKey at given zoom level
+// This returns all children QuadKeys even if the child itself doesn't exist. (ie doesn't check full flag)
+// Results are in Morton (recursive child-order) traversal order.
+func (q QuadKey) GetAllPossibleChildrenAtZoom(maxZoom byte) []QuadKey <span class="cov4" title="15">{
+        qz := q.Zoom()
+        if qz &gt;= maxZoom </span><span class="cov2" title="4">{
+                return []QuadKey{q}
+        }</span>
+
+        // A descendant of q at maxZoom shares q's tile bits and adds 2*delta
+        // position bits in positions [64-2*maxZoom, 64-2*qz - 1]. Enumerating
+        // those bits from 0..4^delta-1 yields the same order as the recursive
+        // Children()-based walk, so we can fill the slice in one pass.
+        <span class="cov4" title="11">delta := maxZoom - qz
+        count := uint64(1) &lt;&lt; (2 * delta)
+        stripZoom := uint64(q) &amp;^ uint64(zoomMask)
+        shift := 64 - 2*uint64(maxZoom)
+        tz := uint64(maxZoom)
+
+        result := make([]QuadKey, count)
+        for i := uint64(0); i &lt; count; i++ </span><span class="cov8" title="200">{
+                result[i] = QuadKey(stripZoom | (i &lt;&lt; shift) | tz)
+        }</span>
+        <span class="cov4" title="11">return result</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package quadmap
+
+import (
+        "errors"
+        "fmt"
+        "math"
+        "sort"
+        "sync"
+)
+
+var (
+        TileNotFoundError        = errors.New("tile not found")
+        TileWithTileTypeNotFound = errors.New("tile with tile type not found")
+)
+
+// DataReader function is provided by the consumer of the Quadmap.
+// This will read a byte slice and scale and populate the Quadmap with
+// the appropriate deserialised data.
+// Will read as far as expandToLevel value (exclusive)
+// Do not remove, this will be used by consumers of quadmap package
+type DataReader func(qm *QuadMap, data *[]byte, tileType TileType) error
+
+// QuadMap is a quadmap in disguise...
+type QuadMap struct {
+
+        // map of quadkey to tile
+        QuadKeyMap map[QuadKey]*Tile
+
+        // function able to take byte slices and populate Quadmap.
+        dataReader DataReader
+
+        lock sync.RWMutex
+}
+
+// NewQuadMap create a new quadmap
+// Should provide a large initialCapacity when dealing with large quadmap structures
+func NewQuadMap(initialCapacity int) *QuadMap <span class="cov9" title="48">{
+        return &amp;QuadMap{
+                QuadKeyMap: make(map[QuadKey]*Tile, initialCapacity),
+        }
+}</span>
+
+// SetDataReader sets the data reader for the quadmap
+// Ideally would like it to be as part of NewQuadMap but need to pass in the quadmap...  so catch 22
+func (qm *QuadMap) SetDataReader(dr DataReader) <span class="cov0" title="0">{
+        qm.dataReader = dr
+}</span>
+
+func (qm *QuadMap) GetAllTiles(sorted bool) ([]*Tile, error) <span class="cov4" title="5">{
+        qm.lock.RLock()
+        allTiles := make([]*Tile, 0, len(qm.QuadKeyMap))
+        for _, tile := range qm.QuadKeyMap </span><span class="cov5" title="9">{
+                allTiles = append(allTiles, tile)
+        }</span>
+        <span class="cov4" title="5">qm.lock.RUnlock()
+
+        if sorted </span><span class="cov2" title="2">{
+                sort.Slice(allTiles, func(i, j int) bool </span><span class="cov5" title="6">{
+                        return allTiles[i].QuadKey &lt; allTiles[j].QuadKey
+                }</span>)
+        }
+
+        <span class="cov4" title="5">return allTiles, nil</span>
+}
+
+// GetParentTile returns parent tile of passed in tile t
+func (qm *QuadMap) GetParentTile(t *Tile) (*Tile, error) <span class="cov4" title="5">{
+        parentKey, err := t.QuadKey.Parent()
+        if err != nil </span><span class="cov1" title="1">{
+                return nil, err
+        }</span>
+
+        <span class="cov4" title="4">qm.lock.RLock()
+        parentTile, ok := qm.QuadKeyMap[parentKey]
+        qm.lock.RUnlock()
+
+        if !ok </span><span class="cov1" title="1">{
+                return nil, errors.New("parent tile not found")
+        }</span>
+        <span class="cov3" title="3">return parentTile, nil</span>
+}
+
+// GetChildInPos returns child tile of passed in tile t which is in position pos
+// pos is a number between 0 and 3, where 0 is top left, 1 is top right, 2 is bottom left and 3 is bottom right
+func (qm *QuadMap) GetChildInPos(t *Tile, pos int) (*Tile, error) <span class="cov5" title="9">{
+        childKey, err := t.QuadKey.ChildAtPos(pos)
+        if err != nil </span><span class="cov4" title="4">{
+                return nil, err
+        }</span>
+        <span class="cov4" title="5">qm.lock.RLock()
+        childTile, ok := qm.QuadKeyMap[childKey]
+        qm.lock.RUnlock()
+
+        if !ok </span><span class="cov1" title="1">{
+                return nil, fmt.Errorf("child tile in pos %d not found", pos)
+        }</span>
+        <span class="cov4" title="4">return childTile, nil</span>
+}
+
+// GetExactTileForSlippy returns tile for slippy co-ord match. Does NOT traverse up the ancestry
+func (qm *QuadMap) GetExactTileForSlippy(x uint32, y uint32, z byte) (*Tile, error) <span class="cov4" title="4">{
+        quadKey, err := GenerateQuadKeyIndexFromSlippy(x, y, z)
+        if err != nil </span><span class="cov1" title="1">{
+                return nil, err
+        }</span>
+        <span class="cov3" title="3">return qm.GetExactTileForQuadKey(quadKey)</span>
+}
+
+func (qm *QuadMap) GetTileForSlippyAndTileType(x uint32, y uint32, z byte, tt TileType) (*Tile, error) <span class="cov1" title="1">{
+        quadKey, err := GenerateQuadKeyIndexFromSlippy(x, y, z)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov1" title="1">tile, err := qm.GetExactTileForQuadKey(quadKey)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov1" title="1">if tile.HasTileType(tt) </span><span class="cov1" title="1">{
+                return tile, nil
+        }</span>
+
+        <span class="cov0" title="0">return nil, TileWithTileTypeNotFound</span>
+}
+
+// GetExactTileForQuadKey returns tile for quadkey match. Does NOT traverse up the ancestry
+func (qm *QuadMap) GetExactTileForQuadKey(quadKey QuadKey) (*Tile, error) <span class="cov4" title="4">{
+
+        qm.lock.RLock()
+        defer qm.lock.RUnlock()
+
+        // if actual quadkey exists, return tile.
+        if t, ok := qm.QuadKeyMap[quadKey]; ok </span><span class="cov2" title="2">{
+                return t, nil
+        }</span>
+        <span class="cov2" title="2">return nil, TileNotFoundError</span>
+}
+
+// NumberOfTilesForZoom returns number of tiles for a given zoom level.
+// It will NOT include parents that may be used when querying (and the parents
+// are marked as full)
+// Given we don't keep track of zoom levels separately, we need to traverse the
+// entire quadmap. If this is a common operation we'll need to track/cache this
+// information somewhere. Although for the limited test cases so far it's pretty much instant
+func (qm *QuadMap) NumberOfTilesForZoom(zoom byte) int <span class="cov5" title="7">{
+        qm.lock.RLock()
+        defer qm.lock.RUnlock()
+        count := 0
+        for _, t := range qm.QuadKeyMap </span><span class="cov8" title="33">{
+                if t.QuadKey.Zoom() == zoom </span><span class="cov5" title="9">{
+                        count++
+                }</span>
+        }
+        <span class="cov5" title="7">return count</span>
+}
+
+// GetTilesForTypeAndZoom gets tiles for a given tile type and zoom level
+func (qm *QuadMap) GetTilesForTypeAndZoom(tt TileType, zoom byte) []*Tile <span class="cov5" title="6">{
+        tiles := []*Tile{}
+
+        qm.lock.RLock()
+        defer qm.lock.RUnlock()
+        for _, t := range qm.QuadKeyMap </span><span class="cov5" title="9">{
+                if t.QuadKey.Zoom() == zoom &amp;&amp; t.HasTileType(tt) </span><span class="cov4" title="5">{
+                        tiles = append(tiles, t)
+                }</span>
+        }
+        <span class="cov5" title="6">return tiles</span>
+}
+
+// NumberOfTiles returns number of tiles in quadmap
+func (qm *QuadMap) NumberOfTiles() int <span class="cov1" title="1">{
+        qm.lock.RLock()
+        defer qm.lock.RUnlock()
+        return len(qm.QuadKeyMap)
+}</span>
+
+// AddTile adds a pre-generated tile (which has its quadkey already)
+func (qm *QuadMap) AddTile(t *Tile) error <span class="cov7" title="20">{
+        qm.lock.Lock()
+        defer qm.lock.Unlock()
+        qm.QuadKeyMap[t.QuadKey] = t
+        return nil
+}</span>
+
+// CreateTileAtSlippyCoords creates a tile to the quadmap at slippy coords
+func (qm *QuadMap) CreateTileAtSlippyCoords(x uint32, y uint32, z byte, tileType TileType, full bool) (*Tile, error) <span class="cov10" title="54">{
+
+        // x,y,z are already child coords...  so no need to take pos into account
+        quadKey, err := GenerateQuadKeyIndexFromSlippy(x, y, z)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov10" title="54">qm.lock.Lock()
+        defer qm.lock.Unlock()
+
+        // check if child exists.
+        if tile, ok := qm.QuadKeyMap[quadKey]; ok </span><span class="cov0" title="0">{
+                tile.AddTileType(tileType, full)
+                return tile, nil
+        }</span>
+
+        <span class="cov10" title="54">t, err := NewTileWithTileTypeAndFull(x, y, z, tileType, full)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov10" title="54">qm.QuadKeyMap[t.QuadKey] = t
+        return t, nil</span>
+}
+
+// createChildForPos creates child tile for tile t in appropriate position
+// Populates tile type and full flags based off parent.
+// FIXME(kpfaulkner) confirm can delete
+func createChildForPos(childQuadKey QuadKey, pos int) (*Tile, error) <span class="cov0" title="0">{
+        //child := &amp;Tile{QuadKey: childQuadKey}
+        child := NewTileWithQuadKey(childQuadKey)
+        return child, nil
+}</span>
+
+// GetSlippyBoundsForTileTypeAndZoom returns minX, minY, maxX, maxY slippy coords for a given tiletype and
+// zoom level
+func (qm *QuadMap) GetSlippyBoundsForTileTypeAndZoom(tileType TileType, zoom byte) (uint32, uint32, uint32, uint32, error) <span class="cov5" title="7">{
+
+        var minX uint32 = math.MaxUint32
+        var minY uint32 = math.MaxUint32
+        var maxX uint32 = 0
+        var maxY uint32 = 0
+
+        qm.lock.RLock()
+        defer qm.lock.RUnlock()
+        for quadKey, v := range qm.QuadKeyMap </span><span class="cov6" title="11">{
+
+                if quadKey == 0 </span><span class="cov0" title="0">{
+                        continue</span> // should this be in the quadMap at all?
+                }
+
+                <span class="cov6" title="11">z := quadKey.Zoom()
+                if z &gt; zoom </span><span class="cov1" title="1">{
+                        continue</span>
+                }
+
+                <span class="cov6" title="10">hasTileType, isFull := v.HasTileTypeAndFull(tileType)
+
+                if !hasTileType </span><span class="cov1" title="1">{
+                        continue</span>
+                }
+
+                // only continue if precise zoom level OR this tile is considered full.
+                <span class="cov5" title="9">if z == zoom || isFull </span><span class="cov5" title="8">{
+                        minChild, maxChild, err := quadKey.GetMinMaxEquivForZoomLevel(zoom)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return 0, 0, 0, 0, err
+                        }</span>
+
+                        <span class="cov5" title="8">x, y, _ := minChild.SlippyCoords()
+                        if x &lt; minX </span><span class="cov4" title="5">{
+                                minX = x
+                        }</span>
+                        <span class="cov5" title="8">if y &lt; minY </span><span class="cov5" title="6">{
+                                minY = y
+                        }</span>
+
+                        <span class="cov5" title="8">x, y, _ = maxChild.SlippyCoords()
+                        if x &gt; maxX </span><span class="cov5" title="6">{
+                                maxX = x
+                        }</span>
+
+                        <span class="cov5" title="8">if y &gt; maxY </span><span class="cov5" title="6">{
+                                maxY = y
+                        }</span>
+                }
+        }
+
+        <span class="cov5" title="7">return minX, minY, maxX, maxY, nil</span>
+}
+
+// GetAllChildrenForQuadKeyAndZoom returns all quadkeys for a given zoom level including situations where a parent
+// is marked as full.
+func (qm *QuadMap) GetAllChildrenForQuadKeyAndZoom(qk QuadKey, tileType TileType, zoom byte) ([]QuadKey, error) <span class="cov0" title="0">{
+        qm.lock.RLock()
+        defer qm.lock.RUnlock()
+        return qm.getAllChildrenForQuadKeyAndZoomLocked(qk, tileType, zoom)
+}</span>
+
+// getAllChildrenForQuadKeyAndZoomLocked is the recursive body of
+// GetAllChildrenForQuadKeyAndZoom. Callers must hold qm.lock (read or write).
+func (qm *QuadMap) getAllChildrenForQuadKeyAndZoomLocked(qk QuadKey, tileType TileType, zoom byte) ([]QuadKey, error) <span class="cov5" title="8">{
+        if qk.Zoom() == zoom </span><span class="cov1" title="1">{
+                return []QuadKey{qk}, nil
+        }</span>
+
+        <span class="cov5" title="7">allKeys := []QuadKey{}
+        for _, child := range qk.Children() </span><span class="cov8" title="28">{
+                childData, ok := qm.QuadKeyMap[child]
+                if !ok </span><span class="cov7" title="21">{
+                        continue</span>
+                }
+                <span class="cov5" title="7">hasTileType, isFull := childData.HasTileTypeAndFull(tileType)
+                if hasTileType </span><span class="cov5" title="6">{
+                        if isFull </span><span class="cov4" title="4">{
+                                // get all descendants of this tile for correct zoom level and include them.
+                                allChildren := child.GetAllPossibleChildrenAtZoom(zoom)
+                                allKeys = append(allKeys, allChildren...)
+                                continue</span>
+                        }
+
+                        // check children of this child
+                        <span class="cov2" title="2">childKeys, err := qm.getAllChildrenForQuadKeyAndZoomLocked(child, tileType, zoom)
+                        if err != nil </span><span class="cov0" title="0">{
+                                return nil, err
+                        }</span>
+                        <span class="cov2" title="2">allKeys = append(allKeys, childKeys...)</span>
+                }
+        }
+        <span class="cov5" title="7">return allKeys, nil</span>
+}
+
+// IsTileCoveredForSlippyCoordsAndTileTypeTopDown takes slippy coord, gets all ancestors to see if tile should exist
+// (by checking ancestors + full flag)
+// Also returns the quadkey that covers the co-ord... whether its the actual QK for the co-ordinates
+// or an ancestor that is full
+func (qm *QuadMap) IsTileCoveredForSlippyCoordsAndTileTypeTopDown(x uint32, y uint32, z byte, tileType TileType) (bool, QuadKey, error) <span class="cov5" title="7">{
+
+        quadKey, err := GenerateQuadKeyIndexFromSlippy(x, y, z)
+        if err != nil </span><span class="cov1" title="1">{
+                return false, 0, err
+        }</span>
+
+        //allAncestors := quadKey.GetAllAncestorsAndSelf()
+
+        <span class="cov5" title="6">qm.lock.RLock()
+        defer qm.lock.RUnlock()
+
+        qk := quadKey
+        for </span><span class="cov8" title="26">{
+                if t, ok := qm.QuadKeyMap[qk]; ok </span><span class="cov4" title="5">{
+
+                        // if at target zoom level and match... then true
+                        if t.QuadKey.Zoom() == z </span><span class="cov1" title="1">{
+                                // have match... return true
+                                return true, qk, nil
+                        }</span>
+
+                        <span class="cov4" title="4">hasTileType, isFull := t.HasTileTypeAndFull(tileType)
+                        if hasTileType &amp;&amp; isFull </span><span class="cov2" title="2">{
+                                return true, qk, nil
+                        }</span>
+                }
+                <span class="cov8" title="23">if qk.Zoom() == 0 </span><span class="cov3" title="3">{
+                        break</span>
+                }
+                <span class="cov7" title="20">qk = qk.ParentUnchecked()</span>
+        }
+
+        //for _, qk := range allAncestors {
+        //        qm.lock.RLock()
+        //        t, ok := qm.QuadKeyMap[qk]
+        //        qm.lock.RUnlock()
+        //        if ok {
+        //
+        //                // if at target zoom level and match... then true
+        //                if t.QuadKey.Zoom() == z {
+        //                        // have match... return true
+        //                        return true, nil
+        //                }
+        //
+        //                hasTileType, isFull := t.HasTileTypeAndFull(tileType)
+        //                if hasTileType &amp;&amp; isFull {
+        //                        return true, nil
+        //                }
+        //        }
+        //
+        //}
+
+        <span class="cov3" title="3">return false, 0, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package quadmap
+
+// QuadKeyRange is a range containing QuadKeys.
+type QuadKeyRange struct {
+        // Start and endpoints of the range, both inclusive.
+        // Note: Start and End aren't, in general, valid QuadKeys themselves.
+        Start, End uint64
+}
+
+// Range returns the range of QuadKeys that contains q and all of its descendants.
+func (q QuadKey) Range() (r QuadKeyRange) <span class="cov6" title="13">{
+        // The range calculated here also includes some false positives of keys at
+        // a lower zoom level in the 0,0 corner for the intervening levels. This
+        // isn't too bad, it won't be many and we just need to double check
+        // intersections with QuadKey.IsAncestorOf.
+        //
+        // TODO: find a way to avoid this. Keeping the zoom level in the lower bits
+        // might work, although that prevents combining adjacent ranges.
+        z := q.Zoom()
+        mask := ^uint64(0) &gt;&gt; (z * 2)
+        r.Start = uint64(q) &amp; ^mask
+        r.End = r.Start | mask
+        return
+}</span>
+
+// SingleRange returns a range that only contains this QuadKey.
+func (q QuadKey) SingleRange() QuadKeyRange <span class="cov0" title="0">{
+        return QuadKeyRange{uint64(q), uint64(q)}
+}</span>
+
+func (r QuadKeyRange) Contains(q QuadKey) bool <span class="cov10" title="70">{
+        return r.Start &lt;= uint64(q) &amp;&amp; uint64(q) &lt;= r.End
+}</span>
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package quadmap
+
+type TileType uint32
+
+const (
+        TileTypeVert           TileType = 1 &lt;&lt; iota // 0
+        TileTypeDEM                                 // 1
+        TileTypeNorth                               // 2
+        TileTypeSouth                               // 3
+        TileTypeEast                                // 4
+        TileTypeWest                                // 5
+        TileTypeVertDetail                          // 6
+        TileTypeDSM                                 // 7
+        TileTypeDTM                                 // 8
+        TileTypeOrthoDEM                            // 9
+        TileTypeOrthoDSM                            // 10
+        TileTypeDetailDEM                           // 11
+        TileTypeDetailDSM                           // 12
+        TileTypeDetailDTM                           // 13
+        TileTypeTrueOrtho                           // 14
+        TileTypeNorthWest                           // 15
+        TileTypeNorthEast                           // 16
+        TileTypeSouthWest                           // 17
+        TileTypeSouthEast                           // 18
+        TileTypeDTMDEM                              // 19
+        TileTypeDetailDTMDEM                        // 20
+        TileTypeOverviewNIR                         // 21
+        TileTypeDetailNIR                           // 22
+
+        // TileTypeOffset must be &gt;= number of TileType bits (23) so the
+        // "full" flags (bits 0-22) and "present" flags (bits 23-45) don't overlap.
+        TileTypeOffset = 23
+)
+
+// Tile is a node within a quadmap.
+// Although a Tile instance will only be in the quadmap once (for a given quadkey) it may
+// contain a key used to look up specifics for the quadkey in SQLite.
+type Tile struct {
+        QuadKey QuadKey
+
+        // Details holds information about tiletypes, full/empty.. and potentially other info.
+        //                |63-----------46|45-----------23|22----------------0|
+        //                |     unused    |    TileType   |  Tiletype full     |
+        //                |    (18 bits)  |   present     |      flags         |
+        //                |               |   (23 bits)   |     (23 bits)      |
+        //
+        // Bits 22 -&gt; 0 (23 bits) are used to indicate full for TileType.
+        // Bits 45 -&gt; 23 (23 bits) are used to indicate TileType present.
+        Details uint64
+}
+
+// NewTile creates a new tile at slippy co-ords x,y,z
+// Will probably only be used for root tile
+func NewTile(x uint32, y uint32, z byte) (*Tile, error) <span class="cov7" title="22">{
+        t := &amp;Tile{}
+        quadKey, err := GenerateQuadKeyIndexFromSlippy(x, y, z)
+        if err != nil </span><span class="cov1" title="1">{
+                return nil, err
+        }</span>
+        <span class="cov7" title="21">t.QuadKey = quadKey
+        return t, nil</span>
+}
+
+// NewTileWithTileType creates a new tile at slippy co-ords x,y,z
+// and also supplies initial tiletype
+func NewTileWithTileTypeAndFull(x uint32, y uint32, z byte, tt TileType, full bool) (*Tile, error) <span class="cov9" title="54">{
+        t := &amp;Tile{}
+        quadKey, err := GenerateQuadKeyIndexFromSlippy(x, y, z)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov9" title="54">t.QuadKey = quadKey
+        t.Details = uint64(0)
+        t.AddTileType(tt, full)
+        return t, nil</span>
+}
+
+func NewTileWithQuadKey(quadKey QuadKey) *Tile <span class="cov2" title="2">{
+        t := &amp;Tile{}
+        t.QuadKey = quadKey
+        return t
+}</span>
+
+// GetTileZoomLevel returns zoom level of tile
+func (t *Tile) GetTileZoomLevel() byte <span class="cov0" title="0">{
+        return t.QuadKey.Zoom()
+}</span>
+
+// AddTileType Adds tiletype and full flag to tile
+func (t *Tile) AddTileType(tileType TileType, full bool) <span class="cov10" title="58">{
+
+        // set tiletype
+        t.Details = t.Details | (uint64(tileType) &lt;&lt; TileTypeOffset)
+
+        if full </span><span class="cov9" title="47">{
+                // set full flag
+                t.Details = t.Details | uint64(tileType)
+        }</span> else<span class="cov6" title="11"> {
+
+                // clear full flag.
+                t.Details &amp;= ^uint64(tileType)
+        }</span>
+}
+
+// HasTileType checks if specific tiletype associated with tile.
+// Returns if tiletype present and if full or not
+func (t *Tile) HasTileTypeAndFull(tileType TileType) (bool, bool) <span class="cov8" title="27">{
+        tileTypeShift := uint64(tileType) &lt;&lt; TileTypeOffset
+        tileTypePresent := t.Details &amp; tileTypeShift
+        tileTypeFull := t.Details &amp; uint64(tileType)
+
+        return tileTypePresent != 0, tileTypeFull != 0
+}</span>
+
+func (t *Tile) HasTileType(tileType TileType) bool <span class="cov5" title="7">{
+        tileTypeShift := uint64(tileType) &lt;&lt; TileTypeOffset
+        return (t.Details &amp; tileTypeShift) != 0
+}</span>
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">package storage
+
+import (
+        "context"
+        "fmt"
+        "strings"
+        "sync"
+
+        _ "modernc.org/sqlite"
+
+        "github.com/jmoiron/sqlx"
+        "github.com/kpfaulkner/quadmap/quadmap"
+        log "github.com/sirupsen/logrus"
+)
+
+const (
+        TablePartitionZoomLevel = 10
+)
+
+type Storage struct {
+        db     *sqlx.DB
+        dbLock sync.Mutex
+}
+
+func NewStorage(dbName string) (*Storage, error) <span class="cov9" title="13">{
+
+        db, err := sqlx.Connect("sqlite", dbName)
+
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        // table
+        //db.MustExec(`create table if not exists quadmap (id integer primary key, quadkey integer , details_mask integer, details_id integer)`)
+        <span class="cov9" title="13">db.MustExec(`create table if not exists details (id integer primary key, border varchar(500000),simple_border varchar(500000), simple_border_wkb blob, tiletype integer, datetime integer, scale integer, identifier varchar(50), enabled bool)`)
+        db.MustExec(`create table if not exists processed (id integer primary key, identifier varchar(50),  tiletype integer)`)
+        //db.MustExec(`create index if not exists quadmap_index on quadmap(quadkey)`)
+        db.MustExec(`create index if not exists details_index on details(id)`)
+
+        // WAL lets readers run concurrently with a single writer, which is what
+        // allows us to drop the dbLock from read paths below. busy_timeout makes
+        // writers wait briefly for the lock instead of returning SQLITE_BUSY.
+        _, err = db.Exec(`PRAGMA journal_mode = WAL`)
+        if err != nil </span><span class="cov0" title="0">{
+                log.Errorf("error enabling WAL %s", err)
+                return nil, err
+        }</span>
+
+        <span class="cov9" title="13">_, err = db.Exec(`PRAGMA busy_timeout = 5000`)
+        if err != nil </span><span class="cov0" title="0">{
+                log.Errorf("error setting busy_timeout %s", err)
+                return nil, err
+        }</span>
+
+        <span class="cov9" title="13">_, err = db.Exec(`PRAGMA cache_size = -1000000000`)
+        if err != nil </span><span class="cov0" title="0">{
+                log.Errorf("error setting cache size %s", err)
+                return nil, err
+        }</span>
+
+        <span class="cov9" title="13">_, err = db.Exec(`PRAGMA temp_store = MEMORY`)
+        if err != nil </span><span class="cov0" title="0">{
+                log.Errorf("error setting cache size %s", err)
+                return nil, err
+        }</span>
+
+        <span class="cov9" title="13">s := &amp;Storage{
+                db: db,
+        }
+        return s, nil</span>
+}
+
+func (s *Storage) CreatePartitionTableIfNotExist(txx *sqlx.Tx, tableName string) <span class="cov7" title="7">{
+        s.dbLock.Lock()
+        defer s.dbLock.Unlock()
+        statement := fmt.Sprintf("create table if not exists %s (id integer primary key, quadkey integer , details_mask integer, details_id integer)", tableName)
+        txx.MustExec(statement)
+
+        indexName := fmt.Sprintf("%s_index", tableName)
+        statement = fmt.Sprintf("create index if not exists %s on %s(quadkey)", indexName, tableName)
+        //s.db.MustExec(statement)
+        txx.MustExec(statement)
+}</span>
+
+// GenerateTableName generates the table name that should be associated with the provided quadkey.
+// Currently the assumption is that the table name will be associated with an ancestor of the quadkey at level
+// 10. This is an attempt to find a sweet spot between performance and the number of tables.
+// If the provided quadkey is already smaller than 10, then the table name will be "quadmap_high".
+func (s *Storage) GenerateTableName(key quadmap.QuadKey) string <span class="cov10" title="16">{
+
+        targetKey := key
+        zoom := targetKey.Zoom()
+        if zoom &lt; TablePartitionZoomLevel </span><span class="cov1" title="1">{
+                return "quadmap_high"
+        }</span>
+
+        <span class="cov9" title="15">for targetKey.Zoom() &gt; TablePartitionZoomLevel </span><span class="cov5" title="4">{
+                targetKey = targetKey.ParentUnchecked()
+        }</span>
+
+        <span class="cov9" title="15">newTableName := fmt.Sprintf("quadmap_%d", targetKey)
+        return newTableName</span>
+}
+
+func (s *Storage) Close() <span class="cov9" title="13">{
+        s.db.Close()
+}</span>
+
+func (s *Storage) BeginTxx() (*sqlx.Tx, error) <span class="cov8" title="10">{
+        s.dbLock.Lock()
+        defer s.dbLock.Unlock()
+        tx, err := s.db.BeginTxx(context.Background(), nil)
+        return tx, err
+}</span>
+
+func (s *Storage) CommitTxx(txx *sqlx.Tx) error <span class="cov8" title="10">{
+        s.dbLock.Lock()
+        defer s.dbLock.Unlock()
+        return txx.Commit()
+}</span>
+
+func (s *Storage) InsertTileWithTableName(txx *sqlx.Tx, tableName string, tile TileEntity) error <span class="cov6" title="5">{
+        s.dbLock.Lock()
+        defer s.dbLock.Unlock()
+        statement := fmt.Sprintf("INSERT INTO %s (quadkey, details_mask, details_id ) VALUES ($1,$2,$3)", tableName)
+        txx.MustExec(statement, int64(tile.QuadKey), int64(tile.DetailsMask), tile.DetailsID)
+        return nil
+}</span>
+
+func (s *Storage) InsertTileWith(txx *sqlx.Tx, tile TileEntity) error <span class="cov1" title="1">{
+        s.dbLock.Lock()
+        defer s.dbLock.Unlock()
+        tableName := s.GenerateTableName(tile.QuadKey)
+        statement := fmt.Sprintf("INSERT INTO %s (quadkey, details_mask, details_id ) VALUES ($1,$2,$3)", tableName)
+        txx.MustExec(statement, int64(tile.QuadKey), int64(tile.DetailsMask), tile.DetailsID)
+        return nil
+}</span>
+
+func (s *Storage) InsertDetails(details DetailsEntity) (int64, error) <span class="cov6" title="5">{
+        s.dbLock.Lock()
+        defer s.dbLock.Unlock()
+        res := s.db.MustExec(`INSERT INTO details ( border, simple_border, tiletype, datetime, enabled, scale, identifier, simple_border_wkb) VALUES ($1,$2,$3,$4,$5,$6, $7, $8);`, details.Border, details.SimpleBorder, details.TileType, details.DateTime, true, details.Scale, details.Identifier, details.SimpleBorderWKB)
+
+        lastInsertedID, err := res.LastInsertId()
+        if err != nil </span><span class="cov0" title="0">{
+                return 0, err
+        }</span>
+        <span class="cov6" title="5">return lastInsertedID, nil</span>
+}
+
+func (s *Storage) UpdateDetails(details DetailsEntity) error <span class="cov1" title="1">{
+        s.dbLock.Lock()
+        defer s.dbLock.Unlock()
+        s.db.MustExec(`UPDATE details set simple_border_wkb = $1 WHERE id=$2;`, details.SimpleBorderWKB, details.Id)
+        return nil
+}</span>
+
+func (s *Storage) GetDetails(id int) (*DetailsEntity, error) <span class="cov1" title="1">{
+        var entity DetailsEntity
+        s.db.Select(&amp;entity, `SELECT id, border, simple_border, tiletype, datetime, scale, identifier, simple_border_wkb FROM details WHERE enabled = true AND id = $1`, fmt.Sprintf("%d", id))
+        return &amp;entity, nil
+}</span>
+
+func (s *Storage) GetAllDetails() ([]DetailsEntity, error) <span class="cov3" title="2">{
+        var entities []DetailsEntity
+        s.db.Select(&amp;entities, `SELECT id, border, simple_border, tiletype, datetime, scale, identifier, simple_border_wkb FROM details WHERE enabled = true`)
+        return entities, nil
+}</span>
+
+func (s *Storage) GetTile(qk quadmap.QuadKey) (*TileEntity, error) <span class="cov1" title="1">{
+        var entity TileEntity
+        s.db.Select(&amp;entity, `SELECT quadkey,detail_mask  FROM quadmap WHERE quadkey = $1`, fmt.Sprintf("%d", qk))
+        return &amp;entity, nil
+}</span>
+
+func (s *Storage) SearchDetailsWithinQuadKey(qk quadmap.QuadKey, tileTypes []quadmap.TileType, includeSimpleBorder bool, limit int) ([]DetailsEntity, error) <span class="cov1" title="1">{
+        // get range of quadkeys to cover the entire tile. So convert to slippy... then get next tile
+        // to the right and down...
+        x1, y1, z1 := qk.SlippyCoords()
+        x2 := x1 + 1
+        y2 := y1
+        qk2, err := quadmap.GenerateQuadKeyIndexFromSlippy(x2, y2, z1)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+        <span class="cov1" title="1">return s.SearchDetailsBetweenQuadKeys(qk, qk2, tileTypes, includeSimpleBorder, limit)</span>
+}
+
+// SearchDetailsWithinQuadKey returns details for any hits within a particular QuadKey
+func (s *Storage) SearchDetailsBetweenQuadKeys(qk1 quadmap.QuadKey, qk2 quadmap.QuadKey, tileTypes []quadmap.TileType, includeSimpleBorder bool, limit int) ([]DetailsEntity, error) <span class="cov5" title="4">{
+
+        qkint64 := int64(qk1)
+        qk2int64 := int64(qk2)
+        var entities []DetailsEntity
+
+        // used to help filter out unwanted tile types.
+        detailsQuery := generateTileTypesQuery(tileTypes)
+        tableName := s.GenerateTableName(qk1)
+        var statement string
+        if includeSimpleBorder </span><span class="cov3" title="2">{
+                statement = fmt.Sprintf("select d.id,d.scale,d.identifier, d.tiletype, d.simple_border_wkb from details d where d.id in (select distinct details_id from %s qm where  qm.quadkey &gt;= $1 AND qm.quadkey &lt; $2 AND details_mask in (%s) ) limit $3;", tableName, detailsQuery)
+        }</span> else<span class="cov3" title="2"> {
+                statement = fmt.Sprintf("select d.id,d.scale,d.identifier,d.tiletype  from details d where d.id in (select distinct details_id from %s qm where  qm.quadkey &gt;= $1 AND qm.quadkey &lt; $2 AND details_mask in (%s)) limit $3;", tableName, detailsQuery)
+        }</span>
+
+        //s.dbLock.Lock()
+        //defer s.dbLock.Unlock()
+        <span class="cov5" title="4">err := s.db.Select(&amp;entities, statement, qkint64, qk2int64, limit)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov5" title="4">return entities, nil</span>
+}
+
+// generates query string for filtering by tile types.
+func generateTileTypesQuery(types []quadmap.TileType) string <span class="cov7" title="7">{
+
+        var conditions []string
+
+        for _, t := range types </span><span class="cov7" title="7">{
+                v := t &lt;&lt; quadmap.TileTypeOffset
+                conditions = append(conditions, fmt.Sprintf("%d", v))
+                v = v | t
+                conditions = append(conditions, fmt.Sprintf("%d", v))
+        }</span>
+
+        <span class="cov7" title="7">query := strings.Join(conditions, " , ")
+        return query</span>
+}
+
+func (s *Storage) SearchQuadKeysWithinQuadKey(qk quadmap.QuadKey) ([]int64, error) <span class="cov1" title="1">{
+
+        // get range of quadkeys to cover the entire tile. So convert to slippy... then get next tile
+        // to the right and down...
+        x1, y1, z1 := qk.SlippyCoords()
+        x2 := x1 + 1
+        y2 := y1 + 1
+        qk2, err := quadmap.GenerateQuadKeyIndexFromSlippy(x2, y2, z1)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov1" title="1">var entities []int64
+
+        qkint64 := int64(qk)
+        qk2int64 := int64(qk2)
+        tableName := s.GenerateTableName(qk)
+        statement := fmt.Sprintf("select distinct qm.details_id from %s qm where qm.quadkey &gt;= $1 AND qm.quadkey &lt;= $2;", tableName)
+
+        s.db.Select(&amp;entities, statement, qkint64, qk2int64)
+        return entities, nil</span>
+}
+
+func (s *Storage) InsertIdentifier(identifier string, tileType quadmap.TileType) error <span class="cov1" title="1">{
+        s.dbLock.Lock()
+        defer s.dbLock.Unlock()
+        s.db.MustExec(`INSERT INTO processed ( identifier, tiletype ) VALUES ($1, $2);`, identifier, tileType)
+
+        return nil
+}</span>
+
+func (s *Storage) HasIdentifier(identifier string, tileType quadmap.TileType) bool <span class="cov5" title="4">{
+
+        var existingIdentifier []string
+        err := s.db.Select(&amp;existingIdentifier, `SELECT identifier  FROM processed WHERE identifier = $1 AND tiletype = $2`, identifier, tileType)
+        if err != nil </span><span class="cov0" title="0">{
+                log.Errorf("error checking for identifier %v", err)
+                return false
+        }</span>
+        <span class="cov5" title="4">return len(existingIdentifier) &gt; 0</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
